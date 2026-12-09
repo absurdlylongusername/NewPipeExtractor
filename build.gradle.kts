@@ -5,12 +5,13 @@
 
 plugins {
     alias(libs.plugins.google.protobuf) apply false
+    alias(libs.plugins.jetbrains.kotlin.jvm) apply false
 }
 
 allprojects {
     apply(plugin = "java-library")
 
-    version = "v0.27.0"
+    version = "v0.27.1"
 
     tasks.withType<JavaCompile> {
         options.encoding = Charsets.UTF_8.toString()
