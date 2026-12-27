@@ -22,6 +22,8 @@ import org.schabi.newpipe.extractor.exceptions.ExtractionException;
 import org.schabi.newpipe.extractor.exceptions.HttpResponseException;
 import org.schabi.newpipe.extractor.exceptions.ParsingException;
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException;
+import org.schabi.newpipe.extractor.linkhandler.LinkHandler;
+import org.schabi.newpipe.extractor.linkhandler.LinkHandlerFactory;
 import org.schabi.newpipe.extractor.localization.DateWrapper;
 import org.schabi.newpipe.extractor.services.soundcloud.extractors.SoundcloudChannelInfoItemExtractor;
 import org.schabi.newpipe.extractor.services.soundcloud.extractors.SoundcloudPlaylistInfoItemExtractor;
@@ -45,6 +47,7 @@ import java.time.format.DateTimeParseException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 import java.util.regex.Pattern;
 
@@ -135,6 +138,13 @@ public final class SoundcloudParsingHelper {
         throw new ExtractionException("Couldn't extract client id");
     }
 
+    /**
+     * Reset the SoundCloud client id. Should only be used by tests.
+     */
+    public static synchronized void resetClientId() {
+        clientId = null;
+    }
+
     @Nullable
     public static DateWrapper parseDate(final String uploadDate) throws ParsingException {
         try {
@@ -154,7 +164,8 @@ public final class SoundcloudParsingHelper {
     /**
      * Call the endpoint "/resolve" of the API.
      * <p>
-     * See <a href="https://web.archive.org/web/20170804051146/https://developers.soundcloud.com/docs/api/reference#resolve">docs</a>
+     * @see <a href="https://web.archive.org/web/20170804051146/https://developers.soundcloud.com/docs/api/reference#resolve">
+     *      SoundCloud API docs</a>
      */
      // CHECKSTYLE:ON
     public static JsonObject resolveFor(@Nonnull final Downloader downloader, final String url)
@@ -197,6 +208,50 @@ public final class SoundcloudParsingHelper {
      */
     public static String resolveIdWithWidgetApi(final String urlString) throws IOException,
             ParsingException {
+        return widgetId(resolveWithWidgetApi(urlString));
+    }
+
+    private static String widgetId(@Nonnull final JsonObject response) throws ParsingException {
+        return String.valueOf(JsonUtils.getValue(response, "id"));
+    }
+
+    /**
+     * Resolve the LinkHandler for an URL. Required info is first gathered via the widget API and
+     * @param url the original URL to resolve the LinkHandler for
+     * @param factory the LinkHandlerFactory to use for getting the URL
+     * @return The LinkHandler for the given original URL
+     * @throws ParsingException on IOExceptions or JSON parsing errors
+     */
+    public static LinkHandler resolveLinkHandler(final String url,
+                                                 @Nonnull final LinkHandlerFactory factory)
+            throws ParsingException {
+        Objects.requireNonNull(url, "URL cannot be null");
+        if (!factory.acceptUrl(url)) {
+            throw new ParsingException("URL not accepted: " + url);
+        }
+
+        final JsonObject response;
+        try {
+            response = resolveWithWidgetApi(url);
+        } catch (final IOException | IllegalArgumentException e) {
+            throw new ParsingException("Could not resolve URL: " + url, e);
+        }
+        final String id = widgetId(response);
+        final String permalink = response.getString("permalink_url");
+        return new LinkHandler(url, isNullOrEmpty(permalink) ? factory.getUrl(id) : permalink, id);
+    }
+
+    /**
+     * Resolves an URL with the Widget API and returns the retrieved JSON.
+     * @param urlString the URL to resolve
+     * @return the resolved JSON object
+     * @throws IOException if an IOException occurs while making the requests to the widget API
+     * @throws ParsingException if the response could not be parsed
+     *         or the URL of an on.soundlcoud.com URL redirection could not be parsed
+     */
+    @Nonnull
+    private static JsonObject resolveWithWidgetApi(@Nonnull final String urlString)
+            throws IOException, ParsingException {
         String fixedUrl = urlString;
 
         // if URL is an on.soundcloud link, do a request to resolve the redirect
@@ -207,8 +262,8 @@ public final class SoundcloudParsingHelper {
                                   .head(fixedUrl)
                                   .throwIfServerError()
                                   .latestUrl();
-                // Soundcloud returns HTTP 403 but it still redirects,
-                // so can get the redirected url via latestUrl regardless.
+                // SoundCloud returns HTTP 403, but it still redirects,
+                // so we can get the redirected url via latestUrl regardless.
                 // This why only throw for 5xx and not 4xx.
 
                 // remove tracking params which are in the query string
@@ -243,8 +298,7 @@ public final class SoundcloudParsingHelper {
                                             .ensureSuccessResponseCode()
                                             .responseBody();
 
-            final JsonObject o = JsonParser.object().from(responseBody);
-            return String.valueOf(JsonUtils.getValue(o, "id"));
+            return JsonParser.object().from(responseBody);
         } catch (final JsonParserException e) {
             throw new ParsingException("Could not parse JSON response", e);
         } catch (final ExtractionException e) {
